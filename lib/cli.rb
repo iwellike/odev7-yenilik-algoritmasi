@@ -45,10 +45,18 @@ class CLI
   def adim_sec(scoreboard, secenekler_sozlugu, adim:, soru:, secenekler:, baglam:)
     @out.puts "\n#{adim}: #{soru}"
     secenekler.each { |s| @out.puts "  #{s[:id]}) #{s[:ad]}" }
+
+    # Gerçek paralellik: model çağrısı, kullanıcı daha seçimini yaparken ayrı
+    # bir thread'de başlar (Net::HTTP I/O beklerken GVL'i bırakır). Kullanıcı
+    # kendi cevabını verene kadar modelin sonucunu göremez (thread.value burada
+    # bloklar), ama ikisi aynı anda "düşünüyor" olur — tıpkı ödev metnindeki
+    # "paralelde karar modeli de seçimini yapar" tarifi gibi.
+    model_thread = Thread.new { @decision_client.decide(soru: soru, secenekler: secenekler, baglam: baglam) }
+
     secilen_id = sor_secim(secenekler)
     secenekler_sozlugu[adim] = secenekler
 
-    decision = @decision_client.decide(soru: soru, secenekler: secenekler, baglam: baglam)
+    decision = model_thread.value
     scoreboard.kaydet(adim: adim, soru: soru, kullanici_id: secilen_id, secenekler: secenekler, decision: decision)
 
     secenekler.find { |s| s[:id] == secilen_id }

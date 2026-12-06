@@ -35,8 +35,8 @@ for f in test/*_test.rb; do ruby "$f"; done
 ### Akış
 
 1. **Niyet:** Kullanıcı serbest metinle problemini anlatır (bağlam olarak modele de verilir).
-2. **Problem seçimi:** 5 sabit aday + Diğer/Hiçbiri. Kullanıcı seçer; **seçtikten sonra** aynı soru modele (Gemini Decision) sorulur — kullanıcı o anda modelin cevabını görmez.
-3. **Çelişki + TRIZ çözüm:** "Bunu çözünce ne bozulur?" ve ardından "Bu çelişkiyi aşmak için hangi çözüm?" — her ikisinde de kullanıcı/model paralel karşılaştırması tekrarlanır.
+2. **Problem seçimi:** 5 sabit aday + Diğer/Hiçbiri. Seçenekler ekrana düşer düşmez model çağrısı **ayrı bir thread'de gerçekten paralel** başlar (kullanıcı hâlâ cevabını yazarken model de arka planda kendi seçimini hesaplar); kullanıcı kendi cevabını verene kadar modelin sonucu okunmaz/gösterilmez.
+3. **Çelişki + TRIZ çözüm:** "Bunu çözünce ne bozulur?" ve ardından "Bu çelişkiyi aşmak için hangi çözüm?" — her ikisinde de aynı paralel kullanıcı/model karşılaştırması tekrarlanır.
 4. **Karne:** Her adım için `Model %X Y dedi (2. güçlü: %Z W). Sen W dedin → N ceza puanı.` formatında satır + yanıt süresi (ms) + toplam puan + rozet.
 
 ### Puanlama
