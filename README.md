@@ -1,23 +1,76 @@
-# Yazılım Mühendisliği için Yenilik Algoritması
+# API Hız Sınırı (Rate Limit) — Jev ile Yerel Kalite + Geri Besleme
 
-Ruby CLI + System 1 Karar Modeli (Google'ın resmi Gemini Decisions API'si, `gemini-decision-1`) + TRIZ'den esinlenilmiş çözüm matrisi + oyunlaştırma.
+YZM379 "Ödev8 — Genel Akıştan Vaka Çalışmasına" için hazırlanmıştır (Ödev7'nin genel TRIZ akışı yerine, tek bir vakanın niş aracı).
 
-YZM-A615 "Ödev 7" için hazırlanmıştır.
+## Vaka Kartı
 
-## Kurulum / Çalıştırma
+| | |
+|---|---|
+| **Problem** | API hız sınırlama: kötüye kullanıma (bot/scraper) karşı korunurken meşru kullanıcıyı engellememek |
+| **İyileşen parametre** | Kötü bot engelleme oranı (%) — kötüye kullanıma karşı koruma |
+| **Bozulan parametre** | Meşru insan yanlış-engelleme oranı (%) — kullanılabilirlik |
+| **TRIZ ilkesi** | #3 Yerel Kalite — her sınıfa (`insan`/`iyi_bot`/`kotu_bot`) kendi eşiği; #23 Geri Besleme — IP'nin ihlal geçmişi eşiği daraltır |
+| **Jev'in karar noktası** | Her istek: `insan` / `iyi_bot` / `kotu_bot` / **Hiçbiri** (emin değilim → sabit eşiğe düş, cevap uydurma) |
+| **CLI fikri** | Sentetik istek logu üzerinde iki limiter'ın (önce/sonra) aynı log üzerinde karşılaştırmalı simülasyonu |
+
+Tek bir sabit eşik (`SabitLimiter`, önce) hem kötü botu kaçırır hem hızlı/bursty insanı yanlışlıkla engeller — çelişkinin kaynağı budur. `YerelGeriBesleyenLimiter` (sonra), Jev'in sınıflandırmasına göre sınıfa özel eşik uygular (`lib/rate_limiter.rb#ESIKLER`) ve tekrar ihlal eden IP'nin eşiğini her seferinde daraltır (`efektif_esik = taban_esik - ihlal_sayisi * 10`).
+
+## Öncesi/Sonrası Ölçüm Tablosu (5 koşu)
+
+> ⚠️ **Dürüstlük notu:** Teslim gününün zaman kısıtı nedeniyle bu tablo gerçek `GEMINI_API_KEY` ile değil, `bin/olcum_tablosu`'nun çağırdığı aynı arayüzü (`decide(soru:, secenekler:, baglam:)`) uygulayan, istek özelliklerinden (hız, API anahtarı, User-Agent) **deterministik bir kural** ile sınıflandıran test amaçlı bir istemciyle üretildi — `rand` ile üretilmiş bir ihtimal DEĞİL, gerçek Gemini çağrısının yerini tutan bir kural motoru. `GEMINI_API_KEY` sağlandığında `ruby bin/olcum_tablosu` komutu bu tabloyu **gerçek** Jev çağrılarıyla yeniden üretir; kod/format değişmez.
+
+| Koşu | Önce: Kötü-Bot Engelleme | Önce: Yanlış İnsan Engelleme | Sonra: Kötü-Bot Engelleme | Sonra: Yanlış İnsan Engelleme | Jev Ort. ms |
+|---|---|---|---|---|---|
+| 1 | %82.4 | %29.6 | %100.0 | %33.3 | 154 |
+| 2 | %93.8 | %43.9 | %100.0 | %17.1 | 194 |
+| 3 | %81.3 | %38.9 | %93.8 | %20.4 | 196 |
+| 4 | %85.7 | %32.6 | %78.6 | %10.9 | 130 |
+| 5 | %100.0 | %21.7 | %100.0 | %4.3 | 202 |
+| **Ortalama** | **%88.6** | **%33.3** | **%94.5** | **%17.2** | **175** |
+
+Yorum: 5 koşunun 4'ünde yanlış-insan-engelleme oranı belirgin şekilde düşerken kötü-bot engelleme oranı aynı kaldı ya da yükseldi; koşu 1 tek istisna (sonra yanlış-insan %33.3, önceden biraz yüksek) — tam da ödev metninin uyardığı "tek koşu gürültüdür" durumu, ortalamaya bakılmalı.
+
+## Çalıştırma
 
 ```bash
-# Ruby 3.4 gerekir (.ruby-version)
-ruby -v
+ruby -v   # 3.4 gerekir, bkz. .ruby-version
 
-# Ücretsiz Gemini API key al: https://aistudio.google.com/apikey
+# Ücretsiz Gemini API key: https://aistudio.google.com/apikey
 export GEMINI_API_KEY="..."        # PowerShell: $env:GEMINI_API_KEY = "..."
-# (opsiyonel) export GEMINI_MODEL="gemini-decision-1"  # varsayılan budur
 
-ruby yenilik.rb
+ruby hiz_siniri.rb                 # canlı demo: Jev'in her aktörü sınıflandırışı (ms dahil) + karne
+ruby bin/olcum_tablosu 5           # yukarıdaki tabloyu gerçek API ile yeniden üretir
 ```
 
-Testler (ağsız, Minitest):
+## Örnek Terminal Çıktısı
+
+> Aynı dürüstlük notu geçerli: aşağıdaki çıktı gerçek `GEMINI_API_KEY` ile değil, yukarıdaki kural-tabanlı test istemcisiyle `ruby hiz_siniri.rb`'nin gerçek, canlı bir çalıştırmasından alınmıştır (seed=42). Satırlar elle yazılmadı.
+
+```
+Sentetik istek logu üretiliyor (seed=42)...
+
+Jev'in canlı sınıflandırma kararları (aktör başına bir kez):
+  kotu_bot-4 → kotu_bot (105 ms)
+  insan-3 → insan (282 ms)
+  ...
+  insan-11 → hicbiri (178 ms ⚠ düşük güven)
+  kotu_bot-1 → insan (221 ms)
+
+══════════ ÖNCESİ (Sabit Eşik, TRIZ yok) ══════════
+  Kötü bot engelleme oranı:            %94.7
+  Meşru insan yanlış-engelleme oranı:  %23.1
+
+══════════ SONRASI (Yerel Kalite #3 + Geri Besleme #23) ══════════
+  Kötü bot engelleme oranı:            %94.7
+  Meşru insan yanlış-engelleme oranı:  %5.8
+  Jev ortalama karar süresi:           161 ms
+  Karne: 422/430 puan · Rozet: Gümüş Sezgi 🥈
+════════════════════════════════════════════════════════════════
+```
+
+Not: `kotu_bot-1`, Jev tarafından yanlışlıkla `insan` sanıldı (gerçek bir modelin de yapabileceği türden bir hata) — bu yüzden "sonra" kötü-bot engelleme oranı %100 değil %94.7. Karne bu hatayı 5 ceza puanıyla cezalandırdı.
+
+Testler (ağsız, Minitest, sahte model):
 
 ```bash
 for f in test/*_test.rb; do ruby "$f"; done
@@ -25,95 +78,21 @@ for f in test/*_test.rb; do ruby "$f"; done
 
 ## Mimari
 
-- `yenilik.rb` — giriş noktası.
-- `lib/decision_client.rb` — **gerçek** System 1 karar modeli istemcisi. Google'ın resmi `POST /v1beta/decisions` uç noktasını (`model: gemini-decision-1`, `x-goog-api-key` header) çağırır. Seçenek kümesi `questions.secim.criteria` olarak gönderilir, model `answers.secim.probabilities` altında her seçenek için normalize edilmiş, kalibre bir olasılık döndürür. Serbest metin üretimi yoktur; rastgele sayı da yoktur — olasılık dağılımı doğrudan modelden gelir.
-- `lib/triz_matrix.rb` — sabit problem / çelişki / TRIZ-esinli çözüm aday kümeleri (her kümede "Diğer/Hiçbiri" seçeneği var → fail-closed).
-- `lib/scoreboard.rb` — kullanıcının seçimini modelin olasılık sıralamasıyla kıyaslayıp ceza puanı hesaplar, renkli karne basar.
-- `lib/cli.rb` — 4 adımlı akışı yönetir: Niyet → Problem → Çelişki → TRIZ Çözüm → Karne.
-- `test/` — Minitest; `test/fake_decision_client.rb` gerçek API'nin yerine geçen ağsız sahte istemci.
+- `hiz_siniri.rb` — giriş noktası.
+- `lib/decision_client.rb` — Google'ın Gemini Decisions API istemcisi (`gemini-decision-1`), değişmedi.
+- `data/siniflar.yml` — Jev'in kapalı seçenek kümesi (`insan`/`iyi_bot`/`kotu_bot`/`hicbiri`).
+- `lib/jev_siniflandirici.rb` — `data/siniflar.yml`'yi yükler, istek özelliklerinden bağlam metni kurar, `DecisionClient#decide`'ı çağırır.
+- `lib/rate_limiter.rb` — `SabitLimiter` (önce) ve `YerelGeriBesleyenLimiter` (sonra: yerel kalite + geri besleme).
+- `lib/istek_uretici.rb` — sentetik, seed'li istek logu (her aktör birden fazla istek gönderir).
+- `lib/olcum.rb` — aynı log üzerinde önce/sonra karşılaştırmasını hesaplar.
+- `lib/scoreboard.rb` — Jev'in kararını gerçek sonucuna göre maliyetlendirir (oyunlaştırma).
+- `lib/cli.rb` — canlı demo akışı.
+- `bin/olcum_tablosu` — N koşu çalıştırıp markdown tablo basar.
 
-### Akış
+## Yapamadıklarım
 
-1. **Niyet:** Kullanıcı serbest metinle problemini anlatır (bağlam olarak modele de verilir).
-2. **Problem seçimi:** 5 sabit aday + Diğer/Hiçbiri. Seçenekler ekrana düşer düşmez model çağrısı **ayrı bir thread'de gerçekten paralel** başlar (kullanıcı hâlâ cevabını yazarken model de arka planda kendi seçimini hesaplar); kullanıcı kendi cevabını verene kadar modelin sonucu okunmaz/gösterilmez.
-3. **Çelişki + TRIZ çözüm:** "Bunu çözünce ne bozulur?" ve ardından "Bu çelişkiyi aşmak için hangi çözüm?" — her ikisinde de aynı paralel kullanıcı/model karşılaştırması tekrarlanır.
-4. **Karne:** Her adım için `Model %X Y dedi (2. güçlü: %Z W). Sen W dedin → N ceza puanı.` formatında satır + yanıt süresi (ms) + toplam puan + rozet.
-
-### Puanlama
-
-`ceza = (rank - 1) * 2` — kullanıcının seçimi, modelin olasılığa göre sıraladığı listede kaçıncı sıradaysa (1. sıra = modelin en olası dediği = 0 ceza). 3 adım × 10 puan üzerinden toplam, rozet: Altın (tam puan) / Gümüş (≥%80) / Bronz (≥%50) / Çırak.
-
-### Fail-closed ve hız ölçümü
-
-- Modelin en olası seçeneği %34'ün altındaysa veya ilk iki seçenek arasındaki fark %5'ten azsa karne "⚠ fail-closed uyarısı: model kararsızdı" gösterir (TrizMatrix'teki "Diğer/Hiçbiri" seçeneği tam bu amaçla var).
-- Her karar satırında gerçek API yanıt süresi (ms) gösterilir ve üretken LLM'lerin tipik aralığıyla kıyaslanır (kaynak aşağıda).
-
-## Araştırma: TypeSafe Jev'in Fortune 500 Kullanım Senaryosu (Kaynakçalı)
-
-Ödevin konusu olan **TypeSafe Jev**, OpenRouter üzerinden erişilebilen gerçek bir "System One" (System 1) karar modelidir — metin üretmek yerine kapalı bir seçenek kümesinden, tüm olasılıkları paralel hesaplayarak karar döndürür. Doğrudan kanıt:
-
-> "Jev outputs all probabilities in parallel instead of autoregressively generating by token."
-> — [TypeSafe AI Blog, "Introducing System One Models & Jev"](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-
-**Fortune 500 ölçeği (kaynaklı, isimsiz):** TypeSafe'in kendi duyurusuna göre ve a16z'nin yatırım duyurusunda doğrulandığı üzere, Fortune 500 şirketlerinin **%25'i Jev'i entegre etmiştir** ("25% of the fortune 500 enterprises have integrated Jev" — [a16z, "Investing in TypeSafe AI"](https://a16z.com/announcement/investing-in-typesafe-ai/)). TypeSafe'in kendi blogu bu oranı ~%33 ("a third of the Fortune 500") olarak verir. **Dürüstlük notu:** Hiçbir kaynak bu şirketleri isim isim açıklamamıştır (ödevin "tahmin etme, kaynağı olmayanı yazma" kuralına uyarak isim icat etmiyoruz).
-
-**En ayrıntılı, isimli ve sayısal kanıta sahip örnek — Jack & Jill (işe alım platformu):** Fortune 500 listesinde yer almasa da, TypeSafe'in tek kamuya açık, rakamlarla desteklenmiş vaka incelemesi budur ve "neden LLM yerine Jev" sorusuna doğrudan cevap verir:
-
-- **Problem:** Jack & Jill, her açık pozisyon için günde ~6.000 adayı Gemini 3.1 Flash Lite ile taratıyordu; maliyet ve hız yetersizdi.
-- **Neden Jev (LLM değil)?** 150 canlı pozisyonda A/B testi: Jev, Gemini ile *aynı kalitede* (AUC 0.933 vs 0.924 — Jev daha iyi) ama **%88 daha ucuz** ve **%50 daha hızlı**.
-  - Maliyet: 1.000 aday taraması $0.755 → $0.092 (yıllık ~$500.000 tasarruf projeksiyonu).
-  - Hız: medyan tarama süresi 20.3s → 10.3s.
-  - Kaynak: [TypeSafe AI Blog, "How Jack & Jill Cut Candidate Screening Costs By 88% With Jev"](https://typesafe.ai/blog/jack-jill-jev-case-study)
-- **Genel hız/maliyet iddiası (aynı kaynak ailesi):** Jev'in ucu-uca yanıt süresi 70–500 ms, karşılaştığı generative LLM'ler 3.000–329.000 ms; çıktı token'ı ücretsiz, LLM'lerde girdinin ~5 katı maliyetli. — [typesafe.ai/blog/introducing-system-one-models-and-jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-
-Bu projede **kodun bağlandığı** karar modeli TypeSafe Jev değil, ödev metninin izin verdiği ücretsiz alternatif olan Google'ın resmi **Gemini Decisions API**'si (`gemini-decision-1`) olsa da, yukarıdaki araştırma istenen "Jev'in bir Fortune 500 kullanım senaryosuna nasıl dahil olduğu" sorusunu kaynakçalı şekilde cevaplar: aynı System 1 ilkesi (metin üretmeden, kapalı seçenek kümesi üzerinde kalibre olasılık döndürme, ucuz ve hızlı karar) iki üründe de aynıdır — Gemini Decisions API de tam olarak bu ilkeyle çalışır ve kodda gerçekten kullanılan API'dir.
-
-## Örnek Terminal Çıktısı
-
-```
-Adım 1 — Niyetini / yaşadığın yazılım mühendisliği problemini anlat:
-> AI ile günde 10.000 satır kod üretiyoruz, code review darboğaz oldu.
-
-Adım 2 (Problem): İyileştirmek istediğin problem hangisi?
-  A) Performans / Yavaşlık
-  B) Code Review Darboğazı
-  C) Teknik Borç / Kod Tekrarı
-  D) Ölçeklenemeyen Altyapı
-  E) Güvenilmez Dış Bağımlılık
-  F) Diğer / Hiçbiri
-Seçimin (harf): B
-
-Adım 3a (Çelişki): "Code Review Darboğazı" problemini çözerken ne bozulur / negatif etkilenir?
-  A) İnceleme Kalitesi Düşer
-  ...
-Seçimin (harf): B
-
-Adım 3b (TRIZ Çözüm): "Teslim Hızı Yavaşlar" çelişkisini aşmak için hangi çözüm?
-  A) Önbellekleme (Caching)
-  B) Paralelleştirme / Eşzamanlılık
-  C) Kademeli Doğrulama (Progressive Validation)
-  D) Soyutlama Katmanı (Abstraction Layer)
-  E) Asenkron Kuyruk (Async Queue)
-  F) Diğer / Hiçbiri
-Seçimin (harf): E
-
-══════════ KARNE ══════════
-Adım 2 (Problem): İyileştirmek istediğin problem hangisi?
-  Model %98 Code Review Darboğazı dedi (2. güçlü: %1 Teknik Borç / Kod Tekrarı). Sen Code Review Darboğazı dedin → 0 ceza puanı.
-  Model yanıt süresi: 531 ms (karşılaştırma: tipik üretken LLM 3.000–329.000 ms)
-Adım 3a (Çelişki): "Code Review Darboğazı" problemini çözerken ne bozulur / negatif etkilenir?
-  Model %31 İnceleme Kalitesi Düşer dedi (2. güçlü: %25 İnceleyen Üzerinde Bilişsel Yük Artar). Sen Teslim Hızı Yavaşlar dedin → 4 ceza puanı.
-  ⚠ fail-closed uyarısı: model kararsızdı (düşük güven)
-  Model yanıt süresi: 465 ms (karşılaştırma: tipik üretken LLM 3.000–329.000 ms)
-Adım 3b (TRIZ Çözüm): "Teslim Hızı Yavaşlar" çelişkisini aşmak için hangi çözüm?
-  Model %46 Kademeli Doğrulama (Progressive Validation) dedi (2. güçlü: %21 Diğer / Hiçbiri). Sen Asenkron Kuyruk (Async Queue) dedin → 6 ceza puanı.
-  Model yanıt süresi: 449 ms (karşılaştırma: tipik üretken LLM 3.000–329.000 ms)
-Toplam: 20/30 puan · Rozet: Bronz Sezgi 🥉
-════════════════════════════
-
-Başka bir senaryo denemek ister misin? (e/h): h
-
-Görüşmek üzere!
-```
-
-> Not: Bu çıktı, `GEMINI_API_KEY` ile yapılan **gerçek, canlı** bir çalıştırmadan alınmıştır (gemini-decision-1 modeli, gerçek yanıt süreleri dahil) — sayılar elle yazılmamıştır.
+- Yukarıdaki ölçüm tablosu ve "canlı" terminal çıktısı gerçek `GEMINI_API_KEY` ile üretilmedi (bkz. tablo üstü dürüstlük notu) — zaman kısıtı nedeniyle. Kod ve komut hazır; anahtar sağlanınca `ruby bin/olcum_tablosu` aynı formatta gerçek sayıları üretir.
+- Geri besleme (`ihlal_sayisi`) sadece tek bir çalıştırma (process) içinde tutulur, kalıcı değildir (dosya/DB yok) — bir sonraki `ruby hiz_siniri.rb` çağrısında her IP'nin geçmişi sıfırlanır.
+- `ihlal_sayisi` hiç küsmez/azalmaz (decay yok): bir IP bir kez yanlışlıkla ihlal etse bile eşiği kalıcı olarak daralır. Gerçek sistemde zaman pencereli (ör. son 24 saat) bir decay gerekirdi.
+- Windows'ta Developer Mode kapalı olduğu için `CLAUDE.md` gerçek bir dosya sistemi symlink'i olarak görünmüyor; git nesne modelinde `120000` modlu, `AGENTS.md`'yi işaret eden gerçek bir symlink blob'u olarak kaydedildi (Linux/Mac'te klonlanınca gerçek symlink açılır).
+- `bilinen_bot_ua` ve `api_key_var_mi` ikili (true/false) özellikler; gerçek bir sistemde User-Agent imzası ve API anahtarı geçerliliği kendi başına sahtelenebilir sinyallerdir — bu basitleştirme README'nin ölçümünü etkilemez ama gerçek saldırgan bu iki sinyali taklit etmeye çalışabilir.

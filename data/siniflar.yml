@@ -1,0 +1,24 @@
+# Jev'in kapalı seçenek kümesi: bu isteği kim gönderiyor?
+# "hicbiri" kaldırılamaz — fail-closed şartı buna dayanır (bkz. AGENTS.md #5).
+secenekler:
+  - id: "A"
+    ad: insan
+    aciklama: >-
+      İnsan kullanıcı: tarayıcıdan düşük/orta hızda istek, API anahtarı
+      isteğe bağlı, bilinen bot imzası yok.
+  - id: "B"
+    ad: iyi_bot
+    aciklama: >-
+      Bilinen/meşru bot: arama motoru crawler'ı, webhook veya onaylı
+      entegrasyon. Yüksek hız normaldir; geçerli API anahtarı ve bilinen
+      User-Agent imzası vardır.
+  - id: "C"
+    ad: kotu_bot
+    aciklama: >-
+      Kötü niyetli bot/scraper: API anahtarı yok, bilinmeyen/sahte
+      User-Agent, şüpheli istek hızı.
+  - id: "D"
+    ad: hicbiri
+    aciklama: >-
+      Hiçbiri / emin değilim: verilen özellikler net bir sınıfa işaret
+      etmiyor.

@@ -1,66 +1,63 @@
 require "minitest/autorun"
-require "stringio"
 require_relative "../lib/scoreboard"
-require_relative "../lib/decision_client"
+require_relative "../lib/istek_uretici"
 
 class ScoreboardTest < Minitest::Test
-  SECENEKLER = [
-    { id: "A", ad: "Önbellekleme" },
-    { id: "B", ad: "Paralelleştirme" },
-    { id: "C", ad: "Diğer" },
-  ].freeze
-
-  def decision(olasiliklar, dusuk_guven: false)
-    DecisionClient::Decision.new(secilen_id: olasiliklar.max_by { |_, p| p }.first,
-                                  olasiliklar: olasiliklar, latency_ms: 100, dusuk_guven: dusuk_guven)
+  def istek(gercek_tur)
+    IstekUretici::Istek.new(ip: "x", istek_sayisi_son_dk: 0, api_key_var_mi: false, bilinen_bot_ua: false, gercek_tur: gercek_tur)
   end
 
-  def test_rank_1_sifir_ceza_puani
-    sb = Scoreboard.new
-    d = decision({ "A" => 0.8, "B" => 0.15, "C" => 0.05 })
-    entry = sb.kaydet(adim: "x", soru: "s", kullanici_id: "A", secenekler: SECENEKLER, decision: d)
+  def sonuc(sinif:, engellendi_mi:)
+    { sinif: sinif, engellendi_mi: engellendi_mi, latency_ms: 10 }
+  end
 
-    assert_equal 1, entry.rank
+  def test_dogru_karar_sifir_ceza
+    sb = Scoreboard.new
+    entry = sb.kaydet(istek(:insan), sonuc(sinif: :insan, engellendi_mi: false))
+
     assert_equal 0, entry.ceza
-    assert_equal 10, sb.toplam_puan
+    assert_equal 5, sb.toplam_puan
   end
 
-  def test_rank_2_iki_ceza_puani_ornegi
-    # Ödev metnindeki örnek: model %80 A dedi, 2. güçlü %15 B. Kullanıcı B dedi -> 2 ceza.
+  def test_mesru_insan_engellenirse_en_agir_ceza
     sb = Scoreboard.new
-    d = decision({ "A" => 0.80, "B" => 0.15, "C" => 0.05 })
-    entry = sb.kaydet(adim: "x", soru: "s", kullanici_id: "B", secenekler: SECENEKLER, decision: d)
+    entry = sb.kaydet(istek(:insan), sonuc(sinif: :insan, engellendi_mi: true))
 
-    assert_equal 2, entry.rank
+    assert_equal 5, entry.ceza
+  end
+
+  def test_kotu_bot_kacarsa_en_agir_ceza
+    sb = Scoreboard.new
+    entry = sb.kaydet(istek(:kotu_bot), sonuc(sinif: :kotu_bot, engellendi_mi: false))
+
+    assert_equal 5, entry.ceza
+  end
+
+  def test_iyi_bot_engellenirse_orta_ceza
+    sb = Scoreboard.new
+    entry = sb.kaydet(istek(:iyi_bot), sonuc(sinif: :iyi_bot, engellendi_mi: true))
+
     assert_equal 2, entry.ceza
-    assert_equal 8, sb.toplam_puan
+  end
+
+  def test_hicbiri_kucuk_sabit_ceza
+    sb = Scoreboard.new
+    entry = sb.kaydet(istek(:insan), sonuc(sinif: :hicbiri, engellendi_mi: false))
+
+    assert_equal 1, entry.ceza
   end
 
   def test_toplam_puan_sifirin_altina_dusmez
     sb = Scoreboard.new
-    d = decision({ "A" => 0.9, "B" => 0.09, "C" => 0.01 })
-    sb.kaydet(adim: "x", soru: "s", kullanici_id: "C", secenekler: SECENEKLER, decision: d)
+    sb.kaydet(istek(:insan), sonuc(sinif: :insan, engellendi_mi: true))
 
     assert_operator sb.toplam_puan, :>=, 0
   end
 
   def test_rozet_tam_puanda_altin
     sb = Scoreboard.new
-    d = decision({ "A" => 0.8, "B" => 0.15, "C" => 0.05 })
-    sb.kaydet(adim: "x", soru: "s", kullanici_id: "A", secenekler: SECENEKLER, decision: d)
+    sb.kaydet(istek(:insan), sonuc(sinif: :insan, engellendi_mi: false))
 
     assert_equal "Altın Sezgi 🥇", sb.rozet
-  end
-
-  def test_karne_cikti_icerir
-    sb = Scoreboard.new
-    d = decision({ "A" => 0.8, "B" => 0.15, "C" => 0.05 })
-    sb.kaydet(adim: "Adım X", soru: "soru?", kullanici_id: "B", secenekler: SECENEKLER, decision: d)
-
-    out = StringIO.new
-    sb.karne({ "Adım X" => SECENEKLER }, out: out)
-
-    assert_match(/2 ceza puanı/, out.string)
-    assert_match(/Adım X/, out.string)
   end
 end

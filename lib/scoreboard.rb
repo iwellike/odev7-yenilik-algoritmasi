@@ -1,26 +1,19 @@
-# Oyunlaştırma: kullanıcının seçimini, modelin olasılık sıralamasındaki
-# konumuyla karşılaştırıp ceza puanı hesaplar ve renkli bir karne basar.
+# Oyunlaştırma: Jev'in her kararını, o kararın gerçek dünyadaki sonucuna göre
+# maliyetlendirir. En pahalı iki hata, tam olarak ödevin çelişkisidir: meşru
+# insanın engellenmesi ve kötü botun kaçması.
 class Scoreboard
-  Entry = Struct.new(:adim, :soru, :kullanici_id, :kullanici_ad, :olasiliklar,
-                      :siralama, :rank, :ceza, :latency_ms, :dusuk_guven, keyword_init: true)
+  Entry = Struct.new(:gercek_tur, :sinif, :engellendi_mi, :ceza, :latency_ms, keyword_init: true)
 
-  RENK = { kirmizi: 31, yesil: 32, sari: 33, mavi: 36 }.freeze
-  GENERATIVE_LLM_MS_ARALIGI = "3.000–329.000 ms".freeze # Kaynak: typesafe.ai/blog (README'de atıf)
+  PUAN_BASI = 5
 
   def initialize
     @entries = []
   end
 
-  # decision: DecisionClient::Decision, secenekler: aynı turdaki opsiyon listesi
-  def kaydet(adim:, soru:, kullanici_id:, secenekler:, decision:)
-    siralama = decision.olasiliklar.sort_by { |_id, p| -p }
-    rank = siralama.index { |id, _p| id == kullanici_id } + 1
-    ceza = (rank - 1) * 2
-    kullanici_ad = secenekler.find { |s| s[:id] == kullanici_id }[:ad]
-
-    entry = Entry.new(adim: adim, soru: soru, kullanici_id: kullanici_id, kullanici_ad: kullanici_ad,
-                       olasiliklar: decision.olasiliklar, siralama: siralama, rank: rank, ceza: ceza,
-                       latency_ms: decision.latency_ms, dusuk_guven: decision.dusuk_guven)
+  def kaydet(istek, sonuc)
+    entry = Entry.new(gercek_tur: istek.gercek_tur, sinif: sonuc[:sinif], engellendi_mi: sonuc[:engellendi_mi],
+                       ceza: ceza_hesapla(istek.gercek_tur, sonuc[:sinif], sonuc[:engellendi_mi]),
+                       latency_ms: sonuc[:latency_ms])
     @entries << entry
     entry
   end
@@ -29,14 +22,18 @@ class Scoreboard
     @entries.sum(&:ceza)
   end
 
+  def azami_puan
+    @entries.size * PUAN_BASI
+  end
+
   def toplam_puan
-    [@entries.size * 10 - toplam_ceza, 0].max
+    [azami_puan - toplam_ceza, 0].max
   end
 
   def rozet
     return "Çırak 🔰" if @entries.empty?
 
-    oran = toplam_puan.to_f / (@entries.size * 10)
+    oran = toplam_puan.to_f / azami_puan
     case oran
     when 1.0 then "Altın Sezgi 🥇"
     when 0.8..1.0 then "Gümüş Sezgi 🥈"
@@ -45,34 +42,22 @@ class Scoreboard
     end
   end
 
-  def karne(secenekler_sozlugu, out: $stdout)
-    out.puts
-    out.puts boya("══════════ KARNE ══════════", :mavi)
-    @entries.each do |e|
-      secenekler = secenekler_sozlugu[e.adim]
-      top_id, top_p = e.siralama.first
-      top_ad = secenekler.find { |s| s[:id] == top_id }[:ad]
-      ikinci = e.siralama[1]
+  def ortalama_latency_ms
+    olcumlu = @entries.reject { |e| e.latency_ms.zero? }
+    return 0 if olcumlu.empty?
 
-      out.puts boya("#{e.adim}: #{e.soru}", :sari)
-      renk = e.rank == 1 ? :yesil : :kirmizi
-      satir = "  Model %#{(top_p * 100).round} #{top_ad} dedi"
-      if ikinci
-        ikinci_ad = secenekler.find { |s| s[:id] == ikinci[0] }[:ad]
-        satir += " (2. güçlü: %#{(ikinci[1] * 100).round} #{ikinci_ad})"
-      end
-      satir += ". Sen #{e.kullanici_ad} dedin → #{e.ceza} ceza puanı."
-      out.puts boya(satir, renk)
-      out.puts boya("  ⚠ fail-closed uyarısı: model kararsızdı (düşük güven)", :sari) if e.dusuk_guven
-      out.puts "  Model yanıt süresi: #{e.latency_ms} ms (karşılaştırma: tipik üretken LLM #{GENERATIVE_LLM_MS_ARALIGI})"
-    end
-    out.puts boya("Toplam: #{toplam_puan}/#{@entries.size * 10} puan · Rozet: #{rozet}", :mavi)
-    out.puts boya("════════════════════════════", :mavi)
+    (olcumlu.sum(&:latency_ms) / olcumlu.size.to_f).round
   end
 
   private
 
-  def boya(metin, renk)
-    "\e[#{RENK.fetch(renk)}m#{metin}\e[0m"
+  # Sıra önemli: en pahalı/özgül kural önce.
+  def ceza_hesapla(gercek_tur, sinif, engellendi_mi)
+    return 1 if sinif == :hicbiri
+    return 5 if gercek_tur == :insan && engellendi_mi
+    return 5 if gercek_tur == :kotu_bot && !engellendi_mi
+    return 2 if gercek_tur == :iyi_bot && engellendi_mi
+
+    0
   end
 end

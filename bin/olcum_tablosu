@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# En az 5 koşu şartı için: README'deki ölçüm tablosunu üretir.
+# Kullanım: GEMINI_API_KEY=... ruby bin/olcum_tablosu [kosu_sayisi]
+require_relative "../lib/decision_client"
+require_relative "../lib/olcum"
+
+kosu_sayisi = (ARGV[0] || 5).to_i
+decision_client = DecisionClient.new
+
+puts "| Koşu | Önce: Kötü-Bot Engelleme | Önce: Yanlış İnsan Engelleme | Sonra: Kötü-Bot Engelleme | Sonra: Yanlış İnsan Engelleme | Jev Ort. ms |"
+puts "|---|---|---|---|---|---|"
+
+kosu_sayisi.times do |i|
+  seed = 1000 + i
+  sonuc = Olcum.kosu(seed: seed, decision_client: decision_client)
+  puts "| #{i + 1} | %#{sonuc.once_kotu_bot_engelleme} | %#{sonuc.once_insan_yanlis_engelleme} | " \
+       "%#{sonuc.sonra_kotu_bot_engelleme} | %#{sonuc.sonra_insan_yanlis_engelleme} | #{sonuc.sonra_ortalama_ms} |"
+end
